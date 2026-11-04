@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from pathlib import Path
+from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Request
@@ -336,6 +337,23 @@ class FindingPayload(BaseModel):
         return v
 
 
+class UserSummary(BaseModel):
+    """Safe projection of a User for admin listings. Deliberately excludes
+    password_hash, twofa_secret, twofa_backup_codes, openai_api_key_encrypted,
+    session_version and other private fields; add fields here only if the UI
+    needs them."""
+    id: str
+    email: str
+    name: str = ""
+    role: str = "user"
+    provider: str = ""
+    title: str = ""
+    created_at: Optional[datetime] = None
+    last_login: Optional[datetime] = None
+    is_active: bool = True
+    twofa_enabled: bool = False
+
+
 class RolePayload(BaseModel):
     role: str
 
@@ -640,7 +658,7 @@ def update_llm_instructions(
     return {"ok": True, "instructions": payload.instructions or ""}
 
 
-@router.get("/users")
+@router.get("/users", response_model=List[UserSummary])
 @require_organization_admin()
 def list_users(
     request: Request,
@@ -674,7 +692,7 @@ def list_users(
     return users
 
 
-@router.patch("/users/{user_id}")
+@router.patch("/users/{user_id}", response_model=UserSummary)
 def update_user_role(
     user_id: str,
     payload: RolePayload,

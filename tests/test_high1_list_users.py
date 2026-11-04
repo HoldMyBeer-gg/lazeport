@@ -339,3 +339,53 @@ def test_list_users_preserves_user_order(multi_org_setup):
     emails1 = [u["email"] for u in users1]
     emails2 = [u["email"] for u in users2]
     assert emails1 == emails2
+
+
+SECRET_USER_FIELDS = {
+    "password_hash", "twofa_secret", "twofa_backup_codes",
+    "openai_api_key_encrypted", "session_version", "llm_extra_instructions",
+}
+
+
+def test_list_users_never_returns_secret_fields(multi_org_setup):
+    """GET /api/admin/users must not serialise password hashes, TOTP seeds,
+    backup codes, encrypted API keys or session versions to org admins."""
+    setup = multi_org_setup
+    adapter = get_adapter()
+    victim = setup["user_a2"]
+    adapter.set_user_password_hash(victim.id, hash_password("hunter2"))
+    adapter.update_user_2fa(victim.id, twofa_secret="enc-secret", twofa_enabled=True,
+                            twofa_backup_codes='["x"]')
+
+    client = _make_client_as(setup["user_a1"])
+    r = client.get("/api/admin/users")
+    assert r.status_code == 200
+    users = r.json()
+    assert users, "expected at least one user"
+    for u in users:
+        leaked = SECRET_USER_FIELDS & set(u.keys())
+        assert not leaked, f"secret fields leaked for {u.get('email')}: {leaked}"
+        assert "pbkdf2" not in str(u) and "enc-secret" not in str(u)
+    # The fields the UI legitimately needs are still there.
+    sample = next(u for u in users if u["email"] == victim.email)
+    assert sample["id"] == victim.id
+    assert sample["name"] == victim.name
+    assert sample["twofa_enabled"] is True
+    assert "role" in sample and "is_active" in sample
+
+
+def test_patch_user_role_never_returns_secret_fields(multi_org_setup):
+    """PATCH /api/admin/users/{id} (system admin) must use the same safe shape."""
+    setup = multi_org_setup
+    adapter = get_adapter()
+    sysadmin = adapter.upsert_user(email="root@sys.test", name="Root", provider="local", role="admin")
+    victim = setup["user_a3"]
+    adapter.set_user_password_hash(victim.id, hash_password("hunter2"))
+
+    client = _make_client_as(sysadmin)
+    r = client.patch(f"/api/admin/users/{victim.id}", json={"role": "user"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    leaked = SECRET_USER_FIELDS & set(body.keys())
+    assert not leaked, f"secret fields leaked: {leaked}"
+    assert body["email"] == victim.email and body["role"] == "user"
