@@ -9,7 +9,7 @@ protects the API. For programmatic access, use API keys.
 import secrets
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from fastapi import HTTPException
+from starlette.responses import JSONResponse
 
 CSRF_TOKEN_LENGTH = 32
 CSRF_COOKIE_NAME = "csrf_token"
@@ -60,16 +60,19 @@ class CSRFMiddleware(BaseHTTPMiddleware):
                 f"CSRF token missing for {request.method} {request.url.path} - "
                 f"cookie_present={bool(cookie_token)}, header_present={bool(header_token)}"
             )
-            raise HTTPException(
+            # Return a response rather than raising: an HTTPException raised inside
+            # BaseHTTPMiddleware never reaches the app's exception handler and
+            # surfaces as a 500 with a traceback.
+            return JSONResponse(
                 status_code=403,
-                detail="CSRF token missing. Please refresh the page and try again."
+                content={"detail": "CSRF token missing. Please refresh the page and try again."},
             )
         
         # Constant-time comparison to prevent timing attacks
         if not secrets.compare_digest(cookie_token, header_token):
-            raise HTTPException(
+            return JSONResponse(
                 status_code=403,
-                detail="CSRF token mismatch. Please refresh the page and try again."
+                content={"detail": "CSRF token mismatch. Please refresh the page and try again."},
             )
         
         # Token is valid, proceed with request

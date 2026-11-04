@@ -550,3 +550,25 @@ def test_password_not_stored_plaintext():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def test_csrf_missing_token_returns_403_not_500():
+    """A protected POST without a CSRF header must get a clean 403 JSON body,
+    not a 500 from an HTTPException raised inside BaseHTTPMiddleware."""
+    c = TestClient(app, raise_server_exceptions=False)
+    response = c.post("/auth/oidc/email-check", json={"email": "user@example.com"})
+    assert response.status_code == 403
+    assert response.json()["detail"].startswith("CSRF token missing")
+
+
+def test_csrf_mismatched_token_returns_403_not_500():
+    """Cookie and header present but different must also be a clean 403."""
+    c = TestClient(app, raise_server_exceptions=False)
+    c.get("/auth/csrf")  # sets the csrf cookie
+    response = c.post(
+        "/auth/oidc/email-check",
+        json={"email": "user@example.com"},
+        headers={"X-CSRF-Token": "not-the-cookie-value"},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"].startswith("CSRF token mismatch")
