@@ -12,10 +12,16 @@ from zipfile import BadZipFile
 from docx import Document
 from docx.shared import Pt, RGBColor
 from docxtpl import DocxTemplate
+from jinja2.exceptions import SecurityError
+from jinja2.sandbox import SandboxedEnvironment
 
 from app.services.severity_localization import canonicalize_severity, localize_severity_label
 
 log = logging.getLogger(__name__)
+
+
+class TemplateSecurityError(ValueError):
+    """A master template tried to do something the Jinja2 sandbox forbids."""
 
 # Severity keywords for extraction
 SEVERITY_KEYWORDS = ["critical", "high", "medium", "low", "informational"]
@@ -26,7 +32,7 @@ def _iter_all_paragraphs(doc: Document):
     Iterate over ALL paragraphs in document including body, tables, headers, and footers.
 
     Covers: body, table cells, default headers/footers, first-page headers/footers,
-    and even-page headers/footers — docxtpl misses the latter two during rendering.
+    and even-page headers/footers. docxtpl misses the latter two during rendering.
     """
     # Body paragraphs
     for p in doc.paragraphs:
@@ -96,7 +102,7 @@ def extract_severity_criteria_from_bytes(name: str, docx_bytes: bytes) -> Dict[s
     
     # Pattern 1: Prose definitions (e.g., "Critical: ..." or "Critical Severity:")
     severity_pattern = re.compile(
-        r"^(Critical|High|Medium|Low|Informational)\s*(?:Severity)?[:\-–—]\s*(.+)",
+        r"^(Critical|High|Medium|Low|Informational)\s*(?:Severity)?[:\-–\u2014]\s*(.+)",
         re.IGNORECASE | re.MULTILINE
     )
     
@@ -318,7 +324,7 @@ def _add_text_with_hyperlinks(paragraph, text: str, font_size=None) -> None:
 def _tight(p) -> None:
     """Apply compact spacing to a programmatically-added content paragraph.
 
-    Report prose should be tight — section heading styles control section
+    Report prose should be tight: section heading styles control section
     spacing, but inline content (steps, bullets, code) should not inherit
     large gaps from the Normal paragraph defaults.
     """
@@ -715,8 +721,14 @@ def build_master_docx(
         "MY_COMPANY_LOGO": "",
     }
     
+    # Master templates are uploaded by org admins and are untrusted input.
+    # docxtpl defaults to a plain jinja2 Environment, which lets a template walk
+    # to Python internals (SSTI). Render in the sandbox instead.
     try:
-        tpl.render(context)
+        tpl.render(context, jinja_env=SandboxedEnvironment())
+    except SecurityError as e:
+        log.warning("Master template blocked by Jinja2 sandbox: %s", e)
+        raise TemplateSecurityError(f"Failed to render template: {str(e)}")
     except Exception as e:
         raise ValueError(f"Failed to render template: {str(e)}")
     

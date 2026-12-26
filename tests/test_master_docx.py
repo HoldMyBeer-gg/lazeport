@@ -354,3 +354,70 @@ class TestMasterDocxTokenInterpolation:
         assert any(f["_title"] in full_text for f in _FULL_FINDINGS), (
             "No finding titles found in rendered output"
         )
+
+
+def _template_with_body(text: str) -> bytes:
+    doc = Document()
+    doc.add_paragraph(text)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+class TestMasterDocxTemplateSandbox:
+    """Master templates are uploaded by org admins, so they are untrusted input.
+
+    A template must not be able to reach Python internals through Jinja2
+    (server-side template injection).
+    """
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            "{{ AUTHOR.__class__.__mro__ }}",
+            "{{ cycler.__init__.__globals__.os.getpid() }}",
+            "{{ ''.__class__.__base__.__subclasses__() }}",
+        ],
+    )
+    def test_template_cannot_reach_python_internals(self, payload, caplog):
+        from app.services.master_docx import TemplateSecurityError
+
+        with caplog.at_level("WARNING", logger="app.services.master_docx"):
+            with pytest.raises(TemplateSecurityError, match="Failed to render template"):
+                build_master_docx(
+                    template_bytes=_template_with_body(payload),
+                    report_name="R",
+                    author_name="Jane Smith",
+                    author_email="jane.smith@pentestco.com",
+                    findings=[],
+                )
+        assert any("sandbox" in r.getMessage().lower() for r in caplog.records)
+
+    def test_template_security_error_is_a_value_error(self):
+        from app.services.master_docx import TemplateSecurityError
+
+        assert issubclass(TemplateSecurityError, ValueError)
+
+    def test_ordinary_render_failure_is_not_a_security_error(self):
+        from app.services.master_docx import TemplateSecurityError
+
+        with pytest.raises(ValueError) as excinfo:
+            build_master_docx(
+                template_bytes=_template_with_body("{% for x in %}"),
+                report_name="R",
+                author_name="Jane Smith",
+                author_email="jane.smith@pentestco.com",
+                findings=[],
+            )
+        assert not isinstance(excinfo.value, TemplateSecurityError)
+
+    def test_plain_tokens_still_render_in_sandbox(self):
+        out = build_master_docx(
+            template_bytes=_template_with_body("{{ AUTHOR_NAME }} / {{ REPORT_NAME }}"),
+            report_name="Q4 Report",
+            author_name="Jane Smith",
+            author_email="jane.smith@pentestco.com",
+            findings=[],
+        )
+        text = " ".join(p.text for p in Document(io.BytesIO(out)).paragraphs)
+        assert "Jane Smith / Q4 Report" in text

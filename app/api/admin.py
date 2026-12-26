@@ -2307,11 +2307,13 @@ def delete_finding_template(
 @router.post("/master-docx")
 def build_master_docx_endpoint(
     payload: MasterDocxPayload,
+    request: Request,
     user=Depends(get_current_user),
     adapter: StorageAdapter = Depends(get_adapter),
 ):
     from fastapi.responses import StreamingResponse
-    from app.services.master_docx import build_master_docx
+    from app.services.master_docx import build_master_docx, TemplateSecurityError
+    from app.services.audit import log_action
     import io
     import json as _json
 
@@ -2364,6 +2366,18 @@ def build_master_docx_endpoint(
             },
             locale=payload.locale,
         )
+    except TemplateSecurityError as e:
+        log_action(
+            adapter,
+            template.organization_id or org_id,
+            user.id,
+            "blocked_render",
+            "master_template",
+            template.id,
+            {"name": template.name, "report_id": report.id, "reason": str(e)},
+            request,
+        )
+        raise HTTPException(status_code=400, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     

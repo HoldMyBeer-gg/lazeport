@@ -404,6 +404,51 @@ def test_master_template_upload_validates_file_size():
     assert "10MB" in response.json().get("detail", "")
 
 
+def test_master_docx_rejects_template_injection_payload():
+    """An uploaded master template must not execute Python through Jinja2 (SSTI)."""
+    import io
+    from docx import Document
+
+    doc = Document()
+    doc.add_paragraph("{{ cycler.__init__.__globals__.os.getpid() }}")
+    buf = io.BytesIO()
+    doc.save(buf)
+
+    upload = client.post(
+        "/api/admin/master-templates/upload",
+        files={"file": ("ssti_probe.docx", buf.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+    )
+    assert upload.status_code == 200, upload.text
+
+    report = client.post("/api/admin/reports", json={"name": "SSTI Probe Report"})
+    assert report.status_code == 200, report.text
+    report_id = report.json()["id"]
+
+    try:
+        export = client.post("/api/admin/master-docx", json={
+            "report_id": report_id,
+            "template_name": "ssti_probe",
+            "locale": "en",
+        })
+        assert export.status_code == 400
+        assert "Failed to render template" in export.json().get("detail", "")
+
+        from app.db import get_adapter
+
+        adapter = get_adapter()
+        blocked = [
+            entry
+            for org in adapter.list_organizations()
+            for entry in adapter.list_audit_logs(org.id, limit=50)
+            if entry.action == "blocked_render" and entry.resource_type == "master_template"
+        ]
+        assert blocked, "blocked template render was not written to the audit log"
+        assert "ssti_probe" in (blocked[0].details or "")
+    finally:
+        client.delete(f"/api/admin/reports/{report_id}")
+        client.delete("/api/admin/master-templates/ssti_probe")
+
+
 
 
 # Security Header Tests
