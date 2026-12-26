@@ -620,6 +620,15 @@ def enroll_2fa(
     Returns QR code as base64 data URL and the secret for manual entry.
     """
     from app.services import twofa
+
+    if user.twofa_enabled:
+        # Enrollment endpoints accept password-only (pending 2FA) sessions so that
+        # mandatory-2FA policies cannot deadlock first-time users. That same access
+        # must never let a password-only session replace an existing TOTP secret.
+        raise HTTPException(
+            status_code=409,
+            detail="Two-factor authentication is already enabled. Disable it first to re-enroll."
+        )
     
     secret = twofa.generate_secret()
     uri = twofa.get_provisioning_uri(secret, user.email)
@@ -647,6 +656,15 @@ def verify_enrollment(
     """
     from app.services import twofa
     import json
+
+    if user.twofa_enabled:
+        # Enrollment endpoints accept password-only (pending 2FA) sessions so that
+        # mandatory-2FA policies cannot deadlock first-time users. That same access
+        # must never let a password-only session replace an existing TOTP secret.
+        raise HTTPException(
+            status_code=409,
+            detail="Two-factor authentication is already enabled. Disable it first to re-enroll."
+        )
     
     # MED-3: Add rate limiting to prevent brute-force of 6-digit TOTP codes
     identifier = f"2fa_enroll_{user.id}"

@@ -397,3 +397,57 @@ class TestRBAC:
         
         assert response.status_code == 400
         assert "not have 2fa enabled" in response.json()["detail"].lower()
+
+
+class TestEnrollmentCannotReplaceExisting2FA:
+    """A user whose 2FA is already enabled must not be able to re-enroll.
+
+    get_pending_or_authenticated_user admits password-only (pending 2FA)
+    sessions, so without this guard an attacker holding just the password
+    could call /auth/2fa/enroll + /verify-enrollment and overwrite the
+    victim's TOTP secret and backup codes with their own.
+    """
+
+    def _csrf(self, client):
+        r = client.get("/auth/csrf")
+        return {"X-CSRF-Token": r.json()["token"]}
+
+    def _user_with_2fa(self, adapter):
+        from app.services.auth import get_pending_or_authenticated_user
+        user = adapter.upsert_user(email="victim2fa@test.com", name="V", provider="local", role="user")
+        adapter.update_user_2fa(
+            user.id,
+            twofa_secret=twofa.encrypt_secret(twofa.generate_secret()),
+            twofa_enabled=True,
+            twofa_backup_codes=json.dumps([twofa.hash_backup_code("AAAA-BBBB")]),
+        )
+        user = adapter.get_user_by_id(user.id)
+        app.dependency_overrides[get_pending_or_authenticated_user] = lambda: user
+        return user
+
+    def test_enroll_refused_when_2fa_already_enabled(self, adapter):
+        user = self._user_with_2fa(adapter)
+        client = TestClient(app)
+        r = client.post("/auth/2fa/enroll", headers=self._csrf(client))
+        assert r.status_code == 409, r.text
+        assert "already enabled" in r.json()["detail"].lower()
+        # Secret untouched
+        assert adapter.get_user_by_id(user.id).twofa_secret == user.twofa_secret
+
+    def test_verify_enrollment_refused_when_2fa_already_enabled(self, adapter):
+        user = self._user_with_2fa(adapter)
+        client = TestClient(app)
+        r = client.post("/auth/2fa/verify-enrollment", json={"code": "123456"}, headers=self._csrf(client))
+        assert r.status_code == 409, r.text
+        after = adapter.get_user_by_id(user.id)
+        assert after.twofa_secret == user.twofa_secret
+        assert after.twofa_backup_codes == user.twofa_backup_codes
+
+    def test_enroll_still_works_when_2fa_disabled(self, adapter):
+        from app.services.auth import get_pending_or_authenticated_user
+        user = adapter.upsert_user(email="fresh2fa@test.com", name="F", provider="local", role="user")
+        app.dependency_overrides[get_pending_or_authenticated_user] = lambda: user
+        client = TestClient(app)
+        r = client.post("/auth/2fa/enroll", headers=self._csrf(client))
+        assert r.status_code == 200, r.text
+        assert r.json()["secret"]
