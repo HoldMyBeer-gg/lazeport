@@ -129,11 +129,14 @@ def test_install_idempotent(hook_repo):
 
 
 # ─────────────────────────────────────────────────────────────
-# Test 4: claude CLI warning when not in PATH
+# Test 4: install does not ask for the claude CLI
 # ─────────────────────────────────────────────────────────────
 
-def test_install_claude_cli_warning_when_absent(tmp_path):
-    """install-hooks.sh must warn on stderr and exit 0 when `claude` is not in PATH."""
+def test_install_does_not_mention_claude_cli(tmp_path):
+    """install-hooks.sh must not warn about a missing `claude` CLI.
+
+    The pre-push LLM review was removed, so no hook needs the CLI.
+    """
     repo = str(tmp_path)
     _run(["git", "init"], cwd=repo, check=True)
     _run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
@@ -144,52 +147,16 @@ def test_install_claude_cli_warning_when_absent(tmp_path):
     shutil.copy2(str(PROJECT_ROOT / "install-hooks.sh"), str(dst_install))
     dst_install.chmod(dst_install.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
-    # Run with a PATH that has no `claude` binary, and HOME pointing to a temp
-    # dir so the script's "$HOME/.local/bin" expansion also finds nothing.
     fake_home = str(tmp_path / "fakehome")
     os.makedirs(fake_home, exist_ok=True)
     env_no_claude = {"PATH": "/usr/bin:/bin", "HOME": fake_home}
     result = _run(["./install-hooks.sh"], cwd=repo, env=env_no_claude)
 
     assert result.returncode == 0, f"Expected exit 0 but got {result.returncode}"
-    assert "claude" in result.stderr, (
-        f"Expected 'claude' in stderr but got:\n{result.stderr!r}"
-    )
-    assert "pre-push" in result.stderr, (
-        f"Expected 'pre-push' in stderr but got:\n{result.stderr!r}"
-    )
-
-
-# ─────────────────────────────────────────────────────────────
-# Test 5: No claude CLI warning when present in PATH
-# ─────────────────────────────────────────────────────────────
-
-def test_install_no_claude_cli_warning_when_present(tmp_path):
-    """install-hooks.sh must not warn when `claude` is found in PATH."""
-    repo = str(tmp_path)
-    _run(["git", "init"], cwd=repo, check=True)
-    _run(["git", "config", "user.email", "test@example.com"], cwd=repo, check=True)
-    _run(["git", "config", "user.name", "Test User"], cwd=repo, check=True)
-
-    shutil.copytree(str(PROJECT_ROOT / ".claude-hooks"), str(tmp_path / ".claude-hooks"))
-    dst_install = tmp_path / "install-hooks.sh"
-    shutil.copy2(str(PROJECT_ROOT / "install-hooks.sh"), str(dst_install))
-    dst_install.chmod(dst_install.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
-    # Create a dummy `claude` binary in a temp bin dir.
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    fake_claude = fake_bin / "claude"
-    fake_claude.write_text("#!/usr/bin/env sh\nexit 0\n")
-    fake_claude.chmod(fake_claude.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-
-    env_with_claude = {"PATH": f"{fake_bin}:/usr/bin:/bin"}
-    result = _run(["./install-hooks.sh"], cwd=repo, env=env_with_claude)
-
-    assert result.returncode == 0
     assert "claude" not in result.stderr, (
         f"Expected no claude CLI warning but got:\n{result.stderr!r}"
     )
+
 
 
 # ─────────────────────────────────────────────────────────────
@@ -204,7 +171,7 @@ def test_precommit_passes_clean_file(hook_repo):
     of this test is to verify the hook plumbing exits 0 on a clean diff,
     not to test Rule 6 itself (which is covered in test_static_checks.py).
     """
-    # Create a clean non-Python file — no violations possible
+    # Create a clean non-Python file: no violations possible
     clean_file = Path(hook_repo) / "NOTES.txt"
     clean_file.write_text("Some project notes.\n")
 
@@ -254,7 +221,7 @@ def test_precommit_blocks_cdn_url(hook_repo):
     """Pre-commit hook must exit 1 and mention Rule 2.1.1 when a staged file contains a CDN URL."""
     cdn_js = Path(hook_repo) / "cdn_violation.js"
     cdn_js.write_text(
-        '// loads lodash from CDN — violates Rule 2.1.1\n'
+        '// loads lodash from CDN: violates Rule 2.1.1\n'
         'const _ = require("https://cdn.jsdelivr.net/npm/lodash@4/lodash.min.js");\n'
     )
 
@@ -324,15 +291,6 @@ def push_hook_repo(tmp_path):
     venv_bin.mkdir(parents=True)
     (venv_bin / "python").symlink_to(sys.executable)
 
-    # 5b. Stub out the LLM reviewer so tests don't depend on the Claude CLI or API keys.
-    #     These hook integration tests focus on test_runner.py behaviour; the LLM reviewer
-    #     is tested separately in test_llm_reviewer.py.
-    (dst_hooks / "lib" / "llm_reviewer.py").write_text(
-        "import sys\n"
-        "sys.stderr.write('[CLAUDE.md] LLM review: pass (stubbed in tests)\\n')\n"
-        "sys.exit(0)\n"
-    )
-
     # 5c. Run install-hooks.sh to configure core.hooksPath and chmod hooks
     env_no_key = {"ANTHROPIC_API_KEY": ""}
     result = _run(["./install-hooks.sh"], cwd=repo, env=env_no_key)
@@ -399,14 +357,14 @@ def test_pre_push_hook_reads_stdin_first():
 
     for i, line in enumerate(lines):
         stripped = line.strip()
-        # Skip comment lines — they are not executable statements
+        # Skip comment lines: they are not executable statements
         if stripped.startswith("#"):
             continue
         if push_refs_line is None and "PUSH_REFS=$(cat)" in stripped:
             push_refs_line = i
         if python_line is None and "PYTHON" in stripped and push_refs_line is not None:
             python_line = i
-            break  # found first PYTHON reference after PUSH_REFS — stop scanning
+            break  # found first PYTHON reference after PUSH_REFS: stop scanning
 
     assert push_refs_line is not None, (
         "Could not find 'PUSH_REFS=$(cat)' in pre-push hook"
@@ -453,7 +411,7 @@ def test_pre_push_hook_skips_on_no_python_changes(push_hook_repo):
         f"Expected git push to succeed (exit 0) when only .vue files changed, "
         f"but got {result.returncode}:\nstdout={result.stdout!r}\nstderr={result.stderr!r}"
     )
-    # test_runner.py is silent on the D-13 early-exit path — no pytest output expected.
+    # test_runner.py is silent on the D-13 early-exit path: no pytest output expected.
     # We check for pytest test-result markers rather than the bare word "pytest"
     # because the tmp directory path may contain "pytest" as part of its name.
     combined = result.stdout + result.stderr
@@ -465,108 +423,25 @@ def test_pre_push_hook_skips_on_no_python_changes(push_hook_repo):
         )
 
 
-# --- Pre-push LLM reviewer wiring tests (Phase 5) ---
+# --- Pre-push hook has no LLM review stage ---
 
 
 # ─────────────────────────────────────────────────────────────
-# Test 12: pre-push hook invokes llm_reviewer.py after test_runner.py
+# Test 12: pre-push hook runs the test runner and nothing else
 # ─────────────────────────────────────────────────────────────
 
 
-def test_pre_push_hook_invokes_llm_reviewer():
-    """The pre-push hook must reference llm_reviewer.py after test_runner.py.
+def test_pre_push_hook_has_no_llm_review():
+    """The pre-push hook must not invoke an LLM reviewer or the claude CLI.
 
-    Structural test: verifies that both engines are wired in the correct order —
-    test runner (Stage 1) before LLM reviewer (Stage 3).
+    The review stage was removed: it depended on the claude CLI exiting within
+    30 seconds and blocked pushes when it did not.
     """
-    pre_push = PROJECT_ROOT / ".claude-hooks" / "pre-push"
-    content = pre_push.read_text()
+    hooks = PROJECT_ROOT / ".claude-hooks"
+    content = (hooks / "pre-push").read_text()
 
-    test_runner_pos = content.index("test_runner.py")
-    llm_reviewer_pos = content.index("llm_reviewer.py")
-
-    assert test_runner_pos < llm_reviewer_pos, (
-        "test_runner.py must appear before llm_reviewer.py in pre-push hook"
-    )
-
-
-# ─────────────────────────────────────────────────────────────
-# Test 13: pre-push hook sets COMMIT_MSG env var for LLM reviewer
-# ─────────────────────────────────────────────────────────────
-
-
-def test_pre_push_hook_sets_commit_msg_env():
-    """The pre-push hook must set COMMIT_MSG env var for llm_reviewer.py.
-
-    The LLM reviewer reads the commit message from COMMIT_MSG to apply LLM-02
-    (THREAD_REVIEWED=1 check) and LLM-03 (scope creep check).
-    """
-    pre_push = PROJECT_ROOT / ".claude-hooks" / "pre-push"
-    content = pre_push.read_text()
-    assert "COMMIT_MSG" in content, (
-        "Pre-push hook must set COMMIT_MSG env var for llm_reviewer.py"
-    )
-
-
-# ─────────────────────────────────────────────────────────────
-# Test 14: pre-push hook uses symbolic-ref for new-branch base (review fix 1)
-# ─────────────────────────────────────────────────────────────
-
-
-def test_pre_push_hook_uses_symbolic_ref_for_new_branch():
-    """The pre-push hook must use git symbolic-ref for new-branch base detection.
-
-    Addresses review fix 1 (HIGH): The hook must NOT use 'merge-base ... HEAD'
-    for new branches (HEAD == local_sha when pushing current branch, producing
-    empty diff). Instead it must use 'git symbolic-ref refs/remotes/origin/HEAD'
-    to find the default branch — same pattern as test_runner.py _get_default_branch().
-    """
-    pre_push = PROJECT_ROOT / ".claude-hooks" / "pre-push"
-    content = pre_push.read_text()
-
-    # Must contain the symbolic-ref pattern
-    assert "symbolic-ref refs/remotes/origin/HEAD" in content, (
-        "Pre-push hook must use 'git symbolic-ref refs/remotes/origin/HEAD' "
-        "to derive default branch for new-branch diffs"
-    )
-
-    # Must NOT contain the broken HEAD-based merge-base pattern.
-    # Look for non-comment merge-base lines that reference bare HEAD as the second arg.
-    lines = content.splitlines()
-    for i, line in enumerate(lines):
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            continue
-        # Flag: merge-base <something> HEAD (broken pattern — bare HEAD, not origin/HEAD or DEFAULT_BRANCH)
-        if "merge-base" in stripped and stripped.rstrip().endswith(" HEAD"):
-            raise AssertionError(
-                f"Line {i + 1} uses broken 'merge-base ... HEAD' pattern: {stripped!r}. "
-                "Must use 'origin/$DEFAULT_BRANCH' instead."
-            )
-
-
-# ─────────────────────────────────────────────────────────────
-# Test 15: pre-push hook uses temp file for diff (review fix 2)
-# ─────────────────────────────────────────────────────────────
-
-
-def test_pre_push_hook_uses_temp_file_for_diff():
-    """The pre-push hook must use mktemp for diff storage, not a shell variable.
-
-    Addresses review fix 2 (MEDIUM): Large diffs in shell variables can hit
-    MAX_ARG_STRLEN limits. The hook must use mktemp + file redirection and
-    clean up via a trap on EXIT.
-    """
-    pre_push = PROJECT_ROOT / ".claude-hooks" / "pre-push"
-    content = pre_push.read_text()
-
-    assert "mktemp" in content, (
-        "Pre-push hook must use mktemp for diff storage (review fix 2)"
-    )
-    assert "TMP_DIFF" in content, (
-        "Pre-push hook must use TMP_DIFF temp file variable (review fix 2)"
-    )
-    # Verify cleanup trap exists
-    assert "trap" in content and "rm" in content, (
-        "Pre-push hook must have a trap to clean up the temp file"
-    )
+    assert "test_runner.py" in content
+    assert "llm_reviewer" not in content
+    assert "COMMIT_MSG" not in content
+    assert not (hooks / "lib" / "llm_reviewer.py").exists()
+    assert not (hooks / "config").exists()

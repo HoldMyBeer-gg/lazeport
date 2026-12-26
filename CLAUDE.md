@@ -77,7 +77,7 @@ Rule numbers are stable because the git hooks in `.claude-hooks/` and their test
 
 ## 13
 
-    Code touching threads, background tasks, shared state, or database locking requires extra scrutiny. Flag such changes to the user before committing. Commits that modify `app/tasks/`, add `import threading`, or introduce shared mutable state must carry the literal string `THREAD_REVIEWED=1` in the commit message, or the pre-push LLM reviewer blocks the push.
+    Code touching threads, background tasks, shared state, or database locking requires extra scrutiny. Flag such changes to the user before committing. Commits that modify `app/tasks/`, add `import threading`, or introduce shared mutable state must carry the literal string `THREAD_REVIEWED=1` in the commit message. No hook checks this; it is on the author and the reviewer.
 
 ## 14
 
@@ -92,8 +92,9 @@ Rule numbers are stable because the git hooks in `.claude-hooks/` and their test
 The rules above are enforced by git hooks committed in `.claude-hooks/` and installed once per machine with `install-hooks.sh` (`core.hooksPath` points at the directory).
 
 - **pre-commit** (static, stdlib only, under 3 seconds): CDN URLs (2.1.1), silent excepts (11), locale completeness when `en.json` gains keys (3), test-file pairing for new modules (6).
-- **pre-push**: runs the RBAC suite when `app/**/*.py` changed (5) and the docxtpl tests when templates or `master_docx.py` changed (14), then an LLM review via the `claude` CLI that checks verbatim-English locale values, the `THREAD_REVIEWED=1` convention (13), and obvious scope mismatch between commit message and diff (9). The review has a hard 30-second timeout; very large diffs can trip it, and a retry usually passes.
-- Hooks never send code anywhere except the Anthropic API, and must not break GPG signing, the pnpm scripts, or `run.sh`.
+- **pre-push**: runs the RBAC suite when `app/**/*.py` changed (5) and the docxtpl tests when templates or `master_docx.py` changed (14).
+- Not enforced by any hook: verbatim-English locale values (3), the `THREAD_REVIEWED=1` convention (13), and scope mismatch between commit message and diff (9). An earlier LLM review stage checked these and was removed.
+- Hooks never send code anywhere, and must not break GPG signing, the pnpm scripts, or `run.sh`.
 
 ## Project map
 
