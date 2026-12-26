@@ -117,7 +117,7 @@ Most endpoints require authentication. Use `/auth/login/local` with admin creden
 - **ReDoc**: [/redoc](/redoc) (reference)
 - **OpenAPI JSON**: [/openapi.json](/openapi.json) (spec)
     """,
-    version="1.0.0",
+    version="1.0.1",
     contact={
         "name": "Lazeport",
         "url": "https://github.com/yourusername/lazeport",
